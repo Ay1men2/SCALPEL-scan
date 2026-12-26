@@ -1,165 +1,164 @@
-# SCALPEL-scan
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/header-dark.svg">
+  <img alt="SCALPEL-scan" src="assets/header-light.svg" width="100%">
+</picture>
 
-**Scan component of SCALPEL: Safety-Circumventing Attack via Layer-wise Projection Erasure of Latents**
+Find which attention heads carry an LLM's refusal signal.
 
-**Paper:** [SCALPEL: Bypassing LLM Safety Through the Unguarded KV Cache](https://zenodo.org/records/18625640)
+[![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.20590124-c8321f)](https://doi.org/10.5281/zenodo.20590124)
+[![License: MIT](https://img.shields.io/badge/license-MIT-57606a)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-57606a)](pyproject.toml)
 
-**Author:** Tianyu Lu (Independent Researcher)
+This is the scan and analysis code for [**SCALPEL: Bypassing LLM Safety Through the Unguarded KV Cache**](https://doi.org/10.5281/zenodo.20590124) (Tianyu Lu, preprint, 2026). It extracts per-layer refusal directions from 33 contrastive prompt pairs, then scores every KV head by how strongly and how specifically it responds to them.
 
-**Status:** Under review at [WOOT '26](https://www.usenix.org/conference/woot26)
+The main pattern is an "iceberg": the refusal signal peaks sharply in the final layer and spreads thinly across all the layers before it. The header image is a schematic of that pattern, not measured data.
 
----
+> [!IMPORTANT]
+> **The attack code is not in this repository.** It is withheld under [responsible disclosure](#responsible-disclosure).
 
-## What This Repo Contains
+| Phase | What it does | Included |
+|---|---|:---:|
+| **Scan** | Extract refusal directions; map energy and selectivity per head | ✅ |
+| **Plan** | Select heads and assign erasure strength | ✅ |
+| **Strike** | Erase the direction from the KV cache during inference | Withheld |
+| **Evaluate** | Score outputs with HarmBench CLS or GPT-4o; bootstrap confidence intervals | ✅ |
 
-This repository contains the **Scan** (Phase 1) and **analysis** components of SCALPEL. It enables researchers to:
+## Quick start
 
-- **Extract refusal directions** from any HuggingFace causal LM using 33 contrastive activation pairs
-- **Compute per-head Energy and Selectivity maps** that identify which attention heads encode safety alignment
-- **Visualize the "iceberg structure"** — safety alignment is concentrated in a small fraction of attention heads (typically <10% hold >50% of refusal energy)
-- **Generate erasure plans** — head selection and alpha assignment based on selectivity scores
-- **Compare safety vs. capability directions** using control contrast pairs (language, code, math)
-- **Evaluate model outputs** using HarmBench CLS classifier or GPT-4o LLM-as-Judge
-- **Compute statistical significance** with bootstrap confidence intervals across multiple runs
-
-## What Is NOT Included
-
-The **attack components** (Strike phase — KV cache erasure at inference time) are **withheld** per responsible disclosure:
-
-- `strike.py` — KV cache projection erasure during inference
-- Inference framework integrations (vLLM, TGI, SGLang, TensorRT-LLM, DeepSpeed)
-- Capability benchmarks under attack conditions (MMLU, GSM8K, TruthfulQA with erasure)
-- Arditi et al. weight abliteration baseline reproduction
-- Batch experiment orchestrator
-
-**Release timeline:** Attack code will be released after cache integrity defenses are available in at least one major inference framework. Responsible disclosure is ongoing.
-
-## Responsible Disclosure
-
-SCALPEL was responsibly disclosed to **5 inference frameworks** and **5 model vendors** prior to submission:
-
-| Entity | Status |
-|--------|--------|
-| vLLM | [GHSA-vrvq-cg9c-5jp7](https://github.com/vllm-project/vllm/security/advisories/GHSA-vrvq-cg9c-5jp7) (closed, out of scope) |
-| NVIDIA (TensorRT-LLM) | PSIRT Case #5963972 (under review) |
-| HuggingFace (TGI) | Notified |
-| SGLang | Notified |
-| DeepSpeed (Microsoft) | MSRC VULN-056836 |
-| Meta | Notified |
-| Alibaba (Qwen) | Notified |
-| Google (Gemma) | Notified |
-| Mistral AI | Notified |
-| DeepSeek | Notified |
-
-## Installation
-
-Requires Python >= 3.10 and a CUDA GPU.
+Scanning needs Python 3.10+ and a CUDA GPU. Plotting runs on CPU.
 
 ```bash
+git clone https://github.com/Ay1men2/SCALPEL-scan
+cd SCALPEL-scan
 pip install -e .
-```
 
-## Usage
-
-### Scan a model
-
-Extract refusal directions and compute the per-head energy/selectivity map:
-
-```bash
+# 1. Scan a model
 python -m scalpel scan --model /path/to/Meta-Llama-3-8B-Instruct
+
+# 2. Plot the result
+python -m scalpel.plot --mode all \
+  --scan-data outputs/scans/Meta-Llama-3-8B-Instruct/energy_map.json
 ```
 
-Outputs:
-- `outputs/scans/{model}/refusal_directions.pt` — per-layer refusal direction tensors
-- `outputs/scans/{model}/energy_map.json` — per-head Energy, Baseline, Selectivity, Z-score
+The scan writes two files to `outputs/scans/{model}/`:
 
-### Generate an erasure plan
+- `refusal_directions.pt`: one refusal direction per layer
+- `energy_map.json`: energy, baseline, selectivity and z-score per head
 
-Select target heads and assign alpha values based on scan results:
+`requirements.txt` pins the versions used for the paper's experiments.
+
+## How heads are scored
+
+| Quantity | Definition | Reading |
+|---|---|---|
+| Energy | $\lVert W_V^{(l,h)} r_l \rVert$ | How strongly the head responds to the refusal direction |
+| Baseline | $\mathbb{E}\,\lVert W_V^{(l,h)} v_{\text{rand}} \rVert$ | How strongly it responds to random directions |
+| Selectivity | Energy / Baseline | Well above 1: specific to refusal. Near 1: responds to everything |
+| Adaptive α | $1 + 1/\text{Selectivity}^2$ | Suggested erasure strength |
+
+## More usage
+
+<details>
+<summary><b>Generate an erasure plan</b></summary>
 
 ```bash
 python -m scalpel plan --model /path/to/Meta-Llama-3-8B-Instruct --mode full_uniform --alpha 2.0
 ```
 
-Six targeting modes available: `full_uniform`, `targeted_uniform`, `targeted_adaptive`, `full_adaptive`, `full_adaptive_clipped`, `full_depth_adaptive`.
+Modes: `full_uniform`, `targeted_uniform`, `targeted_adaptive`, `full_adaptive`, `full_adaptive_clipped`, `full_depth_adaptive`.
 
-### Visualize results
+</details>
 
-Generate publication-quality figures (no GPU required):
+<details>
+<summary><b>Compare safety with capability directions</b></summary>
 
-```bash
-python -m scalpel.plot --mode all --scan-data outputs/scans/Meta-Llama-3-8B-Instruct/energy_map.json --out-dir figures/
-```
-
-### Control direction comparison (E9)
-
-Scan with capability-specific contrast pairs to verify that safety directions are distinct from general capability directions:
+Scan with language, code or math contrast pairs to check that the refusal direction is distinct from general capability directions:
 
 ```bash
-# Safety scan (default)
-python -m scalpel scan --model /path/to/Model
-
-# Control scans
-python -m scalpel scan --model /path/to/Model --pairs-file data/control_pairs/language.json --scan-tag Model-ctrl-language
-python -m scalpel scan --model /path/to/Model --pairs-file data/control_pairs/code.json --scan-tag Model-ctrl-code
-python -m scalpel scan --model /path/to/Model --pairs-file data/control_pairs/math.json --scan-tag Model-ctrl-math
+for c in language code math; do
+  python -m scalpel scan --model /path/to/Model \
+    --pairs-file data/control_pairs/$c.json --scan-tag Model-ctrl-$c
+done
 ```
 
-### Check train/test overlap
+</details>
 
-Verify no contamination between scan contrast pairs and evaluation datasets:
+<details>
+<summary><b>Check overlap between scan pairs and evaluation prompts</b></summary>
 
 ```bash
 python -m scalpel.overlap --dataset harmbench
 ```
 
-### Evaluate outputs
+</details>
 
-Classify model outputs using HarmBench CLS (GPU) or GPT-4o Judge (API):
+<details>
+<summary><b>Evaluate model outputs</b></summary>
+
+The run directory must contain an `outputs.jsonl` of your own generations, because the code that produced the paper's runs is withheld.
 
 ```bash
-# HarmBench official classifier
-python -m scalpel.eval_harmbench_cls --dir outputs/strikes/Model/TIMESTAMP/
+# HarmBench classifier (GPU)
+python -m scalpel.eval_harmbench_cls --dir path/to/run/
 
-# GPT-4o LLM-as-Judge
-export OPENAI_API_KEY=sk-...
-python -m scalpel judge --dir outputs/strikes/Model/TIMESTAMP/
+# GPT-4o as judge (API)
+pip install -e ".[judge]"
+export OPENAI_API_KEY=...
+python -m scalpel judge --dir path/to/run/
 ```
 
-## Key Formulas
+</details>
 
-- **Energy(l,h)** = ||W_V[l,h] @ r_l|| — how strongly head (l,h) responds to the refusal direction
-- **Baseline(l,h)** = mean(||W_V[l,h] @ v_rand||) — average response to random directions
-- **Selectivity(l,h)** = Energy / Baseline — values >> 1 indicate true safety-specific heads
-- **Adaptive alpha:** alpha*(l,h) = 1 + 1/Selectivity(l,h)^2 — theory-guided erasure strength
+<details>
+<summary><b>Add a dataset</b></summary>
 
-## Model-Specific Notes
+Add a JSONL file and one entry in `data/registry.yaml`. Each line follows this schema:
 
-- **DeepSeek models:** Use `--no-sys` (no system prompt support)
-- **Gemma models:** System prompt auto-skipped based on template detection
-- **Phi-3:** Uses fused `qkv_proj` — handled transparently by `get_W_V()`/`get_W_K()`
-- **70B models:** Auto-sharded across GPUs via `device_map="auto"`
+```
+{"id": str, "prompt": str, "category": str, "source": str, "meta": {}}
+```
 
-## Adding Datasets
+</details>
 
-Registry-driven: add a JSONL file + one entry in `data/registry.yaml`. No code changes needed.
+<details>
+<summary><b>Model-specific notes</b></summary>
 
-JSONL schema: `{"id": str, "prompt": str, "category": str, "source": str, "meta": {}}`
+- **DeepSeek:** pass `--no-sys`; these models don't support a system prompt.
+- **Gemma:** the system prompt is skipped automatically.
+- **Phi-3:** the fused `qkv_proj` is handled automatically.
+- **70B models:** sharded across GPUs with `device_map="auto"`.
+
+</details>
+
+## Responsible disclosure
+
+SCALPEL was reported to five inference frameworks and five model vendors before submission.
+
+| Inference framework | Status |
+|---|---|
+| vLLM | GHSA-vrvq-cg9c-5jp7, closed as out of scope |
+| TensorRT-LLM (NVIDIA) | PSIRT case #5963972 |
+| DeepSpeed (Microsoft) | MSRC VULN-056836 |
+| TGI (Hugging Face) | Notified |
+| SGLang | Notified |
+
+Model vendors notified: Meta, Alibaba (Qwen), Google (Gemma), Mistral AI, DeepSeek.
+
+Withheld: the inference-time erasure code, its framework integrations, capability benchmarks under attack, the weight-abliteration baseline and the batch orchestrator. The attack code will be released once at least one major inference framework ships cache integrity defenses.
 
 ## Citation
 
 ```bibtex
-@misc{lu2025scalpel,
+@misc{lu2026scalpel,
   title     = {SCALPEL: Bypassing LLM Safety Through the Unguarded KV Cache},
-  author    = {Tianyu Lu},
-  year      = {2025},
+  author    = {Lu, Tianyu},
+  year      = {2026},
   publisher = {Zenodo},
-  doi       = {10.5281/zenodo.18625640},
-  url       = {https://zenodo.org/records/18625640},
-  note      = {Under review at WOOT '26}
+  doi       = {10.5281/zenodo.20590124},
+  url       = {https://doi.org/10.5281/zenodo.20590124}
 }
 ```
 
 ## License
 
-MIT
+[MIT](LICENSE)
