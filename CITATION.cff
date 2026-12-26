@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use this code, please cite the preprint."
+title: "SCALPEL-scan"
+type: software
+authors:
+  - family-names: Lu
+    given-names: Tianyu
+    orcid: "https://orcid.org/0009-0002-2805-6981"
+repository-code: "https://github.com/Ay1men2/SCALPEL-scan"
+license: MIT
+preferred-citation:
+  type: generic
+  title: "SCALPEL: Bypassing LLM Safety Through the Unguarded KV Cache"
+  authors:
+    - family-names: Lu
+      given-names: Tianyu
+      orcid: "https://orcid.org/0009-0002-2805-6981"
+  year: 2026
+  doi: 10.5281/zenodo.20590124
+  publisher:
+    name: Zenodo
